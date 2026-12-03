@@ -1,0 +1,12 @@
+# Build output
+build/
+*.app
+# Audio, transcripts and logs never belong here
+*.caf
+*.wav
+*.m4a
+*.mp3
+*.aiff
+*.txt
+*.log
+.DS_Store
