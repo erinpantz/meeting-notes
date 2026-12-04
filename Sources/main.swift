@@ -679,8 +679,17 @@ final class CallDetector {
         return (1...d.numberOfItems).compactMap { d.atIndex($0).map(flatten) }.joined(separator: " ")
     }
 
+    private var lastUsers: [String] = []
+    static func log(_ msg: String) {
+        let url = Settings.workFolder.appendingPathComponent("call-log.txt")
+        let line = "\(Date()) \(msg)\n"
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close() }
+        else { try? line.write(to: url, atomically: true, encoding: .utf8) }
+    }
+
     func poll() {
         let users = Self.micUsers()
+        if users != lastUsers { Self.log("apps using the mic: \(users)"); lastUsers = users }
         let zoom = users.contains { $0.hasPrefix("us.zoom") }
         let browserMic = users.contains { u in Self.browserAudioPrefixes.contains { u.hasPrefix($0) } }
         var call: String? = nil
@@ -695,11 +704,14 @@ final class CallDetector {
         // A Meet call stays "on" while its tab is open, even if the mic pauses (for example when muted).
         if call == nil, activeCall == "Google Meet", meetTabOpen() == true { call = "Google Meet" }
 
+        // Zoom keeps the mic open while you're muted, so it letting go means the call is over.
+        let grace: TimeInterval = activeCall == "Zoom" ? 6 : 15
         if let c = call {
             lastActive = Date()
-            if activeCall == nil { activeCall = c; onCallStarted(c) }
-        } else if activeCall != nil, Date().timeIntervalSince(lastActive) > 30 {
+            if activeCall == nil { activeCall = c; Self.log("call started: \(c)"); onCallStarted(c) }
+        } else if let c = activeCall, Date().timeIntervalSince(lastActive) > grace {
             activeCall = nil
+            Self.log("call ended: \(c)")
             onCallEnded()
         }
     }
@@ -756,7 +768,7 @@ final class RecordPrompt {
         }
         p.orderFrontRegardless()
         panel = p
-        NSSound(named: "Glass")?.play()
+        NSSound(named: "Blow")?.play()
     }
 
     func dismiss() { panel?.orderOut(nil); panel = nil }

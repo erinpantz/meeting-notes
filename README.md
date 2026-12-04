@@ -29,7 +29,7 @@ cloud transcription.
 
 **Never forget to record:** when Zoom starts using your microphone, or your browser does while a
 Google Meet tab is open, a small "Record this meeting?" prompt appears in the top-right corner.
-Recordings started during a call stop and transcribe automatically about 30 seconds after the call
+Recordings started during a call stop and transcribe automatically a few seconds after the call
 ends. Turn this off with **Ask to Record Zoom and Meet Calls** in the menu. The first time a browser
 call is detected, macOS asks to let Meeting Recorder see your browser's tabs (it only looks for a
 Meet address).
