@@ -889,7 +889,6 @@ enum Copy {
     static func chooseMeeting(_ options: [MeetingInfo]) -> (NSAlert, NSPopUpButton) {
         let a = NSAlert()
         a.messageText = "Which meeting was this?"
-        a.informativeText = "More than one event on your calendar overlaps this recording."
         let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 340, height: 26), pullsDown: false)
         popup.addItems(withTitles: meetingChoices(options))
         a.accessoryView = popup
