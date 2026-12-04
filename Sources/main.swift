@@ -897,12 +897,7 @@ enum Copy {
         return (a, popup)
     }
     static func meetingChoices(_ options: [MeetingInfo]) -> [String] {
-        let tf = DateFormatter(); tf.timeStyle = .short; tf.dateStyle = .none
-        return options.map { o in
-            var label = o.title ?? "Untitled event"
-            if let s = o.start, let e = o.end { label += "  (\(tf.string(from: s)) to \(tf.string(from: e)))" }
-            return label
-        } + ["None of these (name by date and time)"]
+        options.map { $0.title ?? "Untitled event" } + ["None of these (name by date and time)"]
     }
 }
 
