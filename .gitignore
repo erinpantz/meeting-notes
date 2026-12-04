@@ -10,3 +10,5 @@ build/
 *.txt
 *.log
 .DS_Store
+# Dialog screenshots made with --screenshots (local review only)
+Screenshots/
