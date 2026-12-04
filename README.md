@@ -1,4 +1,4 @@
-# Meeting Recorder
+# Meeting Notes
 
 A small macOS menu bar app that records your calls (Zoom, Google Meet, or anything else playing on
 your Mac), transcribes them on your own computer with Whisper, and saves each transcript as a text
@@ -27,6 +27,13 @@ cloud transcription.
 4. A "Transcript saved" notification appears when it's done. Click it to open the file.
    The audio is deleted once the transcript is saved.
 
+**Never forget to record:** when Zoom starts using your microphone, or your browser does while a
+Google Meet tab is open, a small "Record this meeting?" prompt appears in the top-right corner.
+Recordings started during a call stop and transcribe automatically as soon as you leave the call (or within about 6 seconds of the call app releasing the mic)
+ends. Turn this off with **Ask to Record Zoom and Meet Calls** in the menu. The first time a browser
+call is detected, macOS asks to let Meeting Notes see your browser's tabs (it only looks for a
+Meet address).
+
 Other menu items: Recent Transcripts, Open Meeting Notes Folder, Transcribe an Audio File
 (for Voice Memos or phone call recordings), Change Save Folder, Open at Login.
 
@@ -42,9 +49,9 @@ and read your calendar.
   labeled by where it came from: your name or "Others". Mic lines that repeat what the computer just
   played (speaker echo) are dropped. Headphones give the cleanest result. The label for you defaults
   to "Erin"; to change it, run:
-  `defaults write com.erin.meetingrecorder speakerName "Your Name"`
+  `defaults write com.erin.meetingnotes speakerName "Your Name"`
 - **Transcripts** are plain .txt files named `YYYY-MM-DD HHMM - Meeting name.txt`.
-- **Working files** live in `~/Library/Application Support/Meeting Recorder`. If a transcription
+- **Working files** live in `~/Library/Application Support/Meeting Notes`. If a transcription
   fails, the audio stays there and is retried the next time the app opens.
 
 ## A note on Vibe
@@ -55,12 +62,13 @@ transcription**. If that happens, reinstall the Vibe version that worked, or upd
 
 ## Installing
 Download the zip from the [latest release](../../releases/latest), unzip it, and move
-**Meeting Recorder.app** to your Applications folder. The app isn't from the App Store, so the
+**Meeting Notes.app** to your Applications folder. The app isn't from the App Store, so the
 first time, right-click it and choose **Open**.
 
 ## Building from source
 Needs Apple's Command Line Tools (`xcode-select --install`). Run `./build.sh` in this folder. It
-installs to `~/Applications/Meeting Recorder.app`. Each rebuild makes macOS ask for the microphone
+installs to `/Applications/Meeting Notes.app`. The app icon (`AppIcon.icns`) is built from the Figma exports in `AppIcon/source` by
+running `swift AppIcon/make-icns.swift`; the menu bar icons are the SVGs in `Icons`. Each rebuild makes macOS ask for the microphone
 and system audio permissions again.
 
 ## License
