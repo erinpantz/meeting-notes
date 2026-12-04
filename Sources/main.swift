@@ -9,6 +9,7 @@ import CoreAudio
 import EventKit
 import ServiceManagement
 import UserNotifications
+import ScriptingBridge
 
 // MARK: - Settings
 
@@ -658,20 +659,29 @@ final class CallDetector {
     func meetTabOpen() -> Bool? {
         if Date().timeIntervalSince(meetCache.0) < 8 { return meetCache.1 }
         var result: Bool? = false
-        for b in Self.browsers where !NSRunningApplication.runningApplications(withBundleIdentifier: b).isEmpty {
-            let script = "tell application id \"\(b)\" to get URL of every tab of every window"
-            var err: NSDictionary?
-            let out = NSAppleScript(source: script)?.executeAndReturnError(&err)
-            if let err = err {
-                Self.log("couldn't read \(b) tabs: \(err[NSAppleScript.errorNumber] ?? "?") \(err[NSAppleScript.errorMessage] ?? "")")
-                if result == false { result = nil }
-                continue
+        // Ask each visible browser window for its tab addresses. Target each app by process, and skip
+        // background (headless) copies of a browser, which other tools sometimes leave running.
+        for bundle in Self.browsers {
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
+            where app.activationPolicy == .regular {
+                let target = NSAppleEventDescriptor(processIdentifier: app.processIdentifier)
+                let perm = AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true)
+                if perm != noErr {
+                    Self.log("not allowed to read \(bundle) tabs (\(perm))")
+                    if result == false { result = nil }
+                    continue
+                }
+                guard let sb = SBApplication(processIdentifier: app.processIdentifier) else { continue }
+                var urls: [String] = []
+                for w in (sb.value(forKey: "windows") as? SBElementArray) ?? [] {
+                    let tabs = ((w as AnyObject).value(forKey: "tabs") as? SBElementArray) ?? []
+                    urls += (tabs.value(forKey: "URL") as? [Any])?.compactMap { $0 as? String } ?? []
+                }
+                let found = urls.contains { $0.range(of: #"meet\.google\.com/[a-z]{3,4}-[a-z]{4}-[a-z]{3,4}"#, options: .regularExpression) != nil }
+                Self.log("\(bundle) (pid \(app.processIdentifier)): \(urls.count) tabs, Meet call tab: \(found)")
+                if found { result = true; break }
             }
-            let text = out.map(Self.flatten) ?? ""
-            let found = text.range(of: #"meet\.google\.com/[a-z]{3,4}-[a-z]{4}-[a-z]{3,4}"#, options: .regularExpression) != nil
-            let meetish = text.components(separatedBy: " ").filter { $0.contains("meet.google") }
-            Self.log("\(b) tabs: \(text.components(separatedBy: " ").count) urls, meet urls: \(meetish), call tab: \(found)")
-            if found { result = true; break }
+            if result == true { break }
         }
         meetCache = (Date(), result)
         return result
