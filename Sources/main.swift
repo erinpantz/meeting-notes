@@ -659,23 +659,26 @@ final class CallDetector {
         if Date().timeIntervalSince(meetCache.0) < 8 { return meetCache.1 }
         var result: Bool? = false
         for b in Self.browsers where !NSRunningApplication.runningApplications(withBundleIdentifier: b).isEmpty {
-            let script = b == "com.apple.Safari"
-                ? "tell application id \"\(b)\" to get URL of every tab of every window"
-                : "tell application id \"\(b)\" to get URL of every tab of every window"
+            let script = "tell application id \"\(b)\" to get URL of every tab of every window"
             var err: NSDictionary?
             let out = NSAppleScript(source: script)?.executeAndReturnError(&err)
-            if err != nil { if result == false { result = nil }; continue }
-            let text = out.map { String(describing: $0.stringValue ?? "") + Self.flatten($0) } ?? ""
-            if text.range(of: #"meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}"#, options: .regularExpression) != nil {
-                result = true; break
+            if let err = err {
+                Self.log("couldn't read \(b) tabs: \(err[NSAppleScript.errorNumber] ?? "?") \(err[NSAppleScript.errorMessage] ?? "")")
+                if result == false { result = nil }
+                continue
             }
+            let text = out.map(Self.flatten) ?? ""
+            let found = text.range(of: #"meet\.google\.com/[a-z]{3,4}-[a-z]{4}-[a-z]{3,4}"#, options: .regularExpression) != nil
+            let meetish = text.components(separatedBy: " ").filter { $0.contains("meet.google") }
+            Self.log("\(b) tabs: \(text.components(separatedBy: " ").count) urls, meet urls: \(meetish), call tab: \(found)")
+            if found { result = true; break }
         }
         meetCache = (Date(), result)
         return result
     }
 
     static func flatten(_ d: NSAppleEventDescriptor) -> String {
-        guard d.numberOfItems > 0 else { return d.stringValue ?? "" }
+        guard d.descriptorType == typeAEList, d.numberOfItems > 0 else { return d.stringValue ?? "" }
         return (1...d.numberOfItems).compactMap { d.atIndex($0).map(flatten) }.joined(separator: " ")
     }
 
@@ -1254,6 +1257,15 @@ if args.count >= 5, args[1] == "--test-transcribe" {
         sem.signal()
     }
     sem.wait()
+    exit(0)
+}
+
+if args.contains("--test-meet") {
+    // Checks the browser tab lookup using the app's own permissions (launch with `open ... --args --test-meet`).
+    MainActor.assumeIsolated {
+        let r = CallDetector().meetTabOpen()
+        CallDetector.log("test-meet result: \(String(describing: r))")
+    }
     exit(0)
 }
 
