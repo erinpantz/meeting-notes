@@ -790,6 +790,7 @@ final class RecordPrompt {
             p.setFrameOrigin(NSPoint(x: f.maxX - w - 12, y: f.maxY - h - 12))
         }
         p.orderFrontRegardless()
+        p.invalidateShadow()
         panel = p
         NSSound(named: "Blow")?.play()
     }
@@ -800,9 +801,9 @@ final class RecordPrompt {
         let bg = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: w, height: h))
         bg.material = .hudWindow
         bg.state = .active
-        bg.wantsLayer = true
-        bg.layer?.cornerRadius = 12
-        bg.layer?.masksToBounds = true
+        // A mask image (not a layer corner radius) so the window's edge and shadow follow the
+        // rounded shape. With a layer radius macOS still draws a square border and shadow.
+        bg.maskImage = Self.roundedMask(radius: 12)
 
         let title = NSTextField(labelWithString: "Record this meeting?")
         title.font = .boldSystemFont(ofSize: 13)
@@ -816,12 +817,32 @@ final class RecordPrompt {
         record.bezelStyle = .rounded
         record.keyEquivalent = "\r"
         record.frame = NSRect(x: w - 16 - 90, y: 10, width: 90, height: 28)
+        // The prompt never takes focus from the call, so macOS would draw the default button gray
+        // like an inactive window's. Draw it as a filled accent-color button instead.
+        record.isBordered = false
+        record.wantsLayer = true
+        record.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        record.layer?.cornerRadius = 6
+        record.attributedTitle = NSAttributedString(string: "Record", attributes: [
+            .foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13, weight: .medium)])
+        record.frame = NSRect(x: w - 16 - 84, y: 13, width: 78, height: 22)  // same visible size as Not Now
         let later = NSButton(title: "Not Now", target: self, action: #selector(laterTapped))
         later.bezelStyle = .rounded
-        later.frame = NSRect(x: w - 16 - 90 - 8 - 90, y: 10, width: 90, height: 28)
+        later.frame = NSRect(x: w - 16 - 90 - 90, y: 10, width: 90, height: 28)
 
         [title, sub, record, later].forEach { bg.addSubview($0) }
         return bg
+    }
+
+    static func roundedMask(radius r: CGFloat) -> NSImage {
+        let img = NSImage(size: NSSize(width: r * 2 + 1, height: r * 2 + 1), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+            return true
+        }
+        img.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+        img.resizingMode = .stretch
+        return img
     }
 
     func dismiss() { panel?.orderOut(nil); panel = nil }
@@ -1522,6 +1543,8 @@ enum Preview {
                     p.backgroundColor = .clear; p.isOpaque = false; p.hasShadow = true; p.appearance = appearance
                     p.contentView = v
                     await offscreen(p)
+                    p.invalidateShadow()
+                    try? await Task.sleep(nanoseconds: 200_000_000)
                     if !capture(p, "01 Record prompt - \(app)") { png(v, "01 Record prompt - \(app)", radius: 12) }
                     p.orderOut(nil)
                 }
