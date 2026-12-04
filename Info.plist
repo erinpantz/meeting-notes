@@ -15,6 +15,7 @@
   <key>NSMicrophoneUsageDescription</key><string>Meeting Recorder records your voice during calls so it can be transcribed.</string>
   <key>NSAudioCaptureUsageDescription</key><string>Meeting Recorder records the sound of your calls (Zoom, Google Meet) so it can be transcribed.</string>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Meeting Recorder looks up the meeting happening now so it can name the transcript.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Meeting Recorder checks your browser for an open Google Meet tab so it can offer to record the call.</string>
   <key>NSCalendarsUsageDescription</key><string>Meeting Recorder looks up the meeting happening now so it can name the transcript.</string>
 </dict>
 </plist>

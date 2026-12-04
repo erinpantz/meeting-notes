@@ -601,6 +601,171 @@ enum TranscriptWriter {
     }
 }
 
+// MARK: - Call detection (which app is using the microphone)
+
+/// Watches which apps are using the microphone (Core Audio process objects, macOS 14+).
+/// A call is "on" when Zoom uses the mic, or a browser uses the mic while a Google Meet
+/// tab is open. It's "over" once that has stopped for a short while.
+@MainActor
+final class CallDetector {
+    var onCallStarted: (String) -> Void = { _ in }
+    var onCallEnded: () -> Void = {}
+    private(set) var activeCall: String?
+    private var lastActive = Date.distantPast
+    private var timer: Timer?
+    private var meetCache: (Date, Bool?) = (.distantPast, nil)
+
+    static let browsers = ["com.google.Chrome", "company.thebrowser.Browser", "com.microsoft.edgemac",
+                           "com.brave.Browser", "com.apple.Safari"]
+    static let browserAudioPrefixes = ["com.google.Chrome", "company.thebrowser", "com.microsoft.edgemac",
+                                       "com.brave.Browser", "com.apple.WebKit", "org.mozilla.firefox"]
+
+    func start() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.poll() }
+        }
+    }
+    func stop() { timer?.invalidate(); timer = nil; activeCall = nil }
+
+    static func micUsers() -> [String] {
+        func get<T>(_ id: AudioObjectID, _ sel: AudioObjectPropertySelector, _ v: inout T) -> Bool {
+            var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal,
+                                               mElement: kAudioObjectPropertyElementMain)
+            var size = UInt32(MemoryLayout<T>.size)
+            return AudioObjectGetPropertyData(id, &a, 0, nil, &size, &v) == noErr
+        }
+        var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                           mScope: kAudioObjectPropertyScopeGlobal,
+                                           mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        let sys = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(sys, &a, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(sys, &a, 0, nil, &size, &ids) == noErr else { return [] }
+        let me = Bundle.main.bundleIdentifier ?? ""
+        return ids.compactMap { id in
+            var running: UInt32 = 0
+            guard get(id, kAudioProcessPropertyIsRunningInput, &running), running != 0 else { return nil }
+            var bid: Unmanaged<CFString>?
+            guard get(id, kAudioProcessPropertyBundleID, &bid), let b = bid?.takeRetainedValue() as String?,
+                  b != me else { return nil }
+            return b
+        }
+    }
+
+    /// true/false if we could check the browsers' tabs, nil if macOS didn't let us look.
+    func meetTabOpen() -> Bool? {
+        if Date().timeIntervalSince(meetCache.0) < 8 { return meetCache.1 }
+        var result: Bool? = false
+        for b in Self.browsers where !NSRunningApplication.runningApplications(withBundleIdentifier: b).isEmpty {
+            let script = b == "com.apple.Safari"
+                ? "tell application id \"\(b)\" to get URL of every tab of every window"
+                : "tell application id \"\(b)\" to get URL of every tab of every window"
+            var err: NSDictionary?
+            let out = NSAppleScript(source: script)?.executeAndReturnError(&err)
+            if err != nil { if result == false { result = nil }; continue }
+            let text = out.map { String(describing: $0.stringValue ?? "") + Self.flatten($0) } ?? ""
+            if text.range(of: #"meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}"#, options: .regularExpression) != nil {
+                result = true; break
+            }
+        }
+        meetCache = (Date(), result)
+        return result
+    }
+
+    static func flatten(_ d: NSAppleEventDescriptor) -> String {
+        guard d.numberOfItems > 0 else { return d.stringValue ?? "" }
+        return (1...d.numberOfItems).compactMap { d.atIndex($0).map(flatten) }.joined(separator: " ")
+    }
+
+    func poll() {
+        let users = Self.micUsers()
+        let zoom = users.contains { $0.hasPrefix("us.zoom") }
+        let browserMic = users.contains { u in Self.browserAudioPrefixes.contains { u.hasPrefix($0) } }
+        var call: String? = nil
+        if zoom { call = "Zoom" }
+        else if browserMic {
+            switch meetTabOpen() {
+            case .some(true): call = "Google Meet"
+            case .none: call = "your browser"  // couldn't check tabs; assume it may be a call
+            case .some(false): call = nil
+            }
+        }
+        // A Meet call stays "on" while its tab is open, even if the mic pauses (for example when muted).
+        if call == nil, activeCall == "Google Meet", meetTabOpen() == true { call = "Google Meet" }
+
+        if let c = call {
+            lastActive = Date()
+            if activeCall == nil { activeCall = c; onCallStarted(c) }
+        } else if activeCall != nil, Date().timeIntervalSince(lastActive) > 30 {
+            activeCall = nil
+            onCallEnded()
+        }
+    }
+}
+
+// MARK: - "Record this meeting?" prompt
+
+@MainActor
+final class RecordPrompt {
+    private var panel: NSPanel?
+    var onRecord: () -> Void = {}
+
+    func show(app: String) {
+        dismiss()
+        let w: CGFloat = 300, h: CGFloat = 92
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
+                        styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        p.level = .floating
+        p.isFloatingPanel = true
+        p.hidesOnDeactivate = false
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = true
+
+        let bg = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        bg.material = .hudWindow
+        bg.state = .active
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 12
+        bg.layer?.masksToBounds = true
+
+        let title = NSTextField(labelWithString: "Record this meeting?")
+        title.font = .boldSystemFont(ofSize: 13)
+        title.frame = NSRect(x: 16, y: h - 32, width: w - 32, height: 18)
+        let sub = NSTextField(labelWithString: "A call started in \(app).")
+        sub.font = .systemFont(ofSize: 12)
+        sub.textColor = .secondaryLabelColor
+        sub.frame = NSRect(x: 16, y: h - 50, width: w - 32, height: 16)
+
+        let record = NSButton(title: "Record", target: self, action: #selector(recordTapped))
+        record.bezelStyle = .rounded
+        record.keyEquivalent = "\r"
+        record.frame = NSRect(x: w - 16 - 90, y: 10, width: 90, height: 28)
+        let later = NSButton(title: "Not Now", target: self, action: #selector(laterTapped))
+        later.bezelStyle = .rounded
+        later.frame = NSRect(x: w - 16 - 90 - 8 - 90, y: 10, width: 90, height: 28)
+
+        [title, sub, record, later].forEach { bg.addSubview($0) }
+        p.contentView = bg
+        if let screen = NSScreen.main {
+            let f = screen.visibleFrame
+            p.setFrameOrigin(NSPoint(x: f.maxX - w - 12, y: f.maxY - h - 12))
+        }
+        p.orderFrontRegardless()
+        panel = p
+        NSSound(named: "Glass")?.play()
+    }
+
+    func dismiss() { panel?.orderOut(nil); panel = nil }
+    var isShowing: Bool { panel != nil }
+
+    @objc private func recordTapped() { dismiss(); onRecord() }
+    @objc private func laterTapped() { dismiss() }
+}
+
 // MARK: - App
 
 @MainActor
@@ -616,6 +781,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var timer: Timer?
     var queue: [() async -> Void] = []
     var busy = false
+    let detector = CallDetector()
+    let prompt = RecordPrompt()
+    /// True when the current recording belongs to a detected call, so it stops when the call ends.
+    var recordingFollowsCall = false
+
+    static var askToRecordCalls: Bool {
+        get { UserDefaults.standard.object(forKey: "askToRecordCalls") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "askToRecordCalls") }
+    }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -624,6 +798,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         recoverLeftovers()
+        prompt.onRecord = { [weak self] in self?.startRecording() }
+        detector.onCallStarted = { [weak self] app in self?.callStarted(app) }
+        detector.onCallEnded = { [weak self] in self?.callEnded() }
+        if Self.askToRecordCalls { detector.start() }
+    }
+
+    func callStarted(_ app: String) {
+        if case .recording = state { recordingFollowsCall = true; return }
+        prompt.show(app: app)
+    }
+
+    func callEnded() {
+        prompt.dismiss()
+        if case .recording = state, recordingFollowsCall {
+            notify("Call ended", "Meeting Recorder stopped recording and is making the transcript.")
+            stopRecording()
+        }
+    }
+
+    @objc func toggleAskToRecord() {
+        Self.askToRecordCalls.toggle()
+        if Self.askToRecordCalls { detector.start() } else { detector.stop(); prompt.dismiss() }
     }
 
     // Rebuild the menu every time it opens so it's always current.
@@ -665,6 +861,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         where_.isEnabled = false
         menu.addItem(where_)
         add(menu, "Change Save Folder…", #selector(chooseFolder), "")
+        let ask = add(menu, "Ask to Record Zoom and Meet Calls", #selector(toggleAskToRecord), "")
+        ask.state = Self.askToRecordCalls ? .on : .off
         let login = add(menu, "Open at Login", #selector(toggleLogin), "")
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
@@ -723,6 +921,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func startRecording() {
         if case .recording = state { return }
+        prompt.dismiss()
+        recordingFollowsCall = detector.activeCall != nil
         let folder = Settings.workFolder.appendingPathComponent("Recording-\(Int(Date().timeIntervalSince1970))")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -752,6 +952,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func stopCapture() -> (URL, Date, Date)? {
         timer?.invalidate(); timer = nil
+        recordingFollowsCall = false
         system?.stop(); system = nil
         mic?.stop(); mic = nil
         guard let folder = sessionFolder, let start = startedAt else { return nil }

@@ -27,6 +27,13 @@ cloud transcription.
 4. A "Transcript saved" notification appears when it's done. Click it to open the file.
    The audio is deleted once the transcript is saved.
 
+**Never forget to record:** when Zoom starts using your microphone, or your browser does while a
+Google Meet tab is open, a small "Record this meeting?" prompt appears in the top-right corner.
+Recordings started during a call stop and transcribe automatically about 30 seconds after the call
+ends. Turn this off with **Ask to Record Zoom and Meet Calls** in the menu. The first time a browser
+call is detected, macOS asks to let Meeting Recorder see your browser's tabs (it only looks for a
+Meet address).
+
 Other menu items: Recent Transcripts, Open Meeting Notes Folder, Transcribe an Audio File
 (for Voice Memos or phone call recordings), Change Save Folder, Open at Login.
 
