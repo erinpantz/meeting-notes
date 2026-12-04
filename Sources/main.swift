@@ -1456,13 +1456,10 @@ enum Preview {
             let path = NSBezierPath(roundedRect: bounds, xRadius: 14, yRadius: 14)
             NSColor.windowBackgroundColor.setFill(); path.fill()
             NSColor.separatorColor.setStroke(); path.stroke()
-            let iconRect = NSRect(x: 12, y: (bounds.height - 36) / 2, width: 36, height: 36)
-            NSColor.controlAccentColor.setFill(); NSBezierPath(roundedRect: iconRect, xRadius: 8, yRadius: 8).fill()
-            if let icon = AppDelegate.icon("idle", fallback: "waveform")?.copy() as? NSImage {
-                let tinted = NSImage(size: icon.size, flipped: false) { rect in
-                    icon.draw(in: rect); NSColor.white.set(); rect.fill(using: .sourceAtop); return true }
-                tinted.draw(in: iconRect.insetBy(dx: 8, dy: 8))
-            }
+            // The app icon, as macOS shows it in the banner.
+            let iconRect = NSRect(x: 8, y: (bounds.height - 44) / 2, width: 44, height: 44)
+            NSApp.applicationIconImage?.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1,
+                                             respectFlipped: true, hints: nil)
             let x: CGFloat = 60, w = bounds.width - x - 14
             let t: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
             let b: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor]
@@ -1558,6 +1555,16 @@ enum Preview {
                 png(BarMock.make(d.idleIcon, ""), "13 Menu bar - idle", pad: 8)
                 for (i, f) in d.recordingFrames.enumerated() { png(BarMock.make(f, " 12:34"), "14 Menu bar - recording frame \(i + 1)", pad: 8) }
                 png(BarMock.make(d.transcribingIcon, ""), "15 Menu bar - transcribing", pad: 8)
+                // App icon at the sizes macOS uses (Dock, Finder, notifications, Login Items)
+                let sizes: [CGFloat] = [512, 128, 64, 32, 16]
+                let strip = NSView(frame: NSRect(x: 0, y: 0, width: sizes.reduce(0, +) + CGFloat(sizes.count + 1) * 24, height: 512))
+                var x: CGFloat = 24
+                for sz in sizes {
+                    let iv = NSImageView(frame: NSRect(x: x, y: (512 - sz) / 2, width: sz, height: sz))
+                    iv.image = NSApp.applicationIconImage; iv.imageScaling = .scaleProportionallyUpOrDown
+                    strip.addSubview(iv); x += sz + 24
+                }
+                png(strip, "16 App icon - all sizes")
             }
         }
     }
