@@ -622,7 +622,7 @@ final class CallDetector {
 
     func start() {
         guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
     }
@@ -680,6 +680,18 @@ final class CallDetector {
     }
 
     private var lastUsers: [String] = []
+    private var callWindows = Set<Int>()
+
+    /// Every window Zoom owns (open, hidden or minimized), by number. Needs no permission.
+    static func zoomWindowIDs() -> Set<Int> {
+        let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.xos").map { $0.processIdentifier })
+        guard !pids.isEmpty, let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        return Set(list.compactMap { w -> Int? in
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                  (w[kCGWindowLayer as String] as? Int) == 0 else { return nil }
+            return w[kCGWindowNumber as String] as? Int
+        })
+    }
     static func log(_ msg: String) {
         let url = Settings.workFolder.appendingPathComponent("call-log.txt")
         let line = "\(Date()) \(msg)\n"
@@ -701,17 +713,23 @@ final class CallDetector {
             case .some(false): call = nil
             }
         }
-        // A Meet call stays "on" while its tab is open, even if the mic pauses (for example when muted).
-        if call == nil, activeCall == "Google Meet", meetTabOpen() == true { call = "Google Meet" }
+        // Zoom: remember the windows Zoom has open during the call. Leaving closes the meeting window.
+        let zoomWindows = Self.zoomWindowIDs()
+        if zoom { callWindows.formUnion(zoomWindows) }
 
         // Zoom keeps the mic open while you're muted, so it letting go means the call is over.
-        let grace: TimeInterval = activeCall == "Zoom" ? 6 : 15
+        // Ending: right away when the mic is released AND a call window closed (you clicked Leave);
+        // otherwise after 6 seconds without the mic, as a backup (Zoom and Meet keep the mic open
+        // while you're muted, so a short gap never ends a call).
+        let windowClosed = activeCall == "Zoom" && !callWindows.isSubset(of: zoomWindows)
+        let grace: TimeInterval = windowClosed ? 0 : 6
         if let c = call {
             lastActive = Date()
             if activeCall == nil { activeCall = c; Self.log("call started: \(c)"); onCallStarted(c) }
         } else if let c = activeCall, Date().timeIntervalSince(lastActive) > grace {
             activeCall = nil
-            Self.log("call ended: \(c)")
+            callWindows = []
+            Self.log("call ended: \(c)" + (windowClosed ? " (meeting window closed)" : " (mic released)"))
             onCallEnded()
         }
     }
