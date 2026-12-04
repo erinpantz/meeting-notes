@@ -329,6 +329,12 @@ struct Envelope {
         }
         rms = values
     }
+    /// Share of 100 ms windows loud enough to be speech. Near zero means the track is just silence.
+    var activeFraction: Double {
+        guard !rms.isEmpty else { return 0 }
+        return Double(rms.filter { $0 > 0.01 }.count) / Double(rms.count)
+    }
+
     func level(from start: Double, to end: Double) -> Float {
         let a = max(0, Int(start * 10)), b = min(rms.count, max(a + 1, Int(end * 10)))
         guard a < b else { return 0 }
@@ -530,6 +536,13 @@ enum TranscriptWriter {
         }.joined(separator: "\n\n")
     }
 
+    static let phantomPhrases: Set<String> = ["thank you", "thanks", "thank you very much", "thanks for watching",
+        "thank you for watching", "thank you so much", "you", "bye", "bye bye", "so", "okay", "oh", "hmm", "um",
+        "music", "applause", "silence", "subtitles by the amaraorg community", "please subscribe"]
+    static func isLikelyPhantom(_ text: String) -> Bool {
+        phantomPhrases.contains(words(text).joined(separator: " "))
+    }
+
     static func words(_ t: String) -> [String] {
         t.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
     }
@@ -541,6 +554,8 @@ enum TranscriptWriter {
         func keep(_ s: Segment, _ env: Envelope) -> Bool {
             let text = s.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty { return false }
+            // Whisper's favorite phrases when it hears silence or a chime ("Thank you.", "Bye.", ...).
+            if isLikelyPhantom(text), env.level(from: s.start, to: s.end) < 0.02 { return false }
             let p = s.no_speech_prob ?? 0
             if p > 0.8 { return false }
             return !(env.level(from: s.start, to: s.end) < 0.002 && p > 0.3)
@@ -1088,9 +1103,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let labeled = hasSys && hasMic
                 let body: String
                 if labeled {
-                    let r = try await Transcriber.transcribe([sysWav, micWav])
-                    body = TranscriptWriter.twoTrackBody(system: r[0], mic: r[1],
-                                                         systemLevel: Envelope(wav: sysWav), micLevel: Envelope(wav: micWav))
+                    let sysEnv = Envelope(wav: sysWav), micEnv = Envelope(wav: micWav)
+                    // Don't transcribe a side that's silent (e.g. a solo test call): Whisper invents words there.
+                    let sysSilent = sysEnv.activeFraction < 0.005, micSilent = micEnv.activeFraction < 0.005
+                    let files = [sysSilent ? nil : sysWav, micSilent ? nil : micWav].compactMap { $0 }
+                    let r = files.isEmpty ? [] : try await Transcriber.transcribe(files)
+                    var i = 0
+                    func next(_ silent: Bool) -> [Segment] { if silent { return [] }; defer { i += 1 }; return r[i] }
+                    let sysSegs = next(sysSilent), micSegs = next(micSilent)
+                    body = TranscriptWriter.twoTrackBody(system: sysSegs, mic: micSegs, systemLevel: sysEnv, micLevel: micEnv)
                 } else if hasSys || hasMic {
                     body = TranscriptWriter.body(try await Transcriber.transcribe(hasSys ? sysWav : micWav), system: nil, mic: nil)
                 } else { throw AppError("No audio was recorded") }
