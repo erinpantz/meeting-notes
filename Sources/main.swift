@@ -1,4 +1,4 @@
-// Meeting Recorder: a small menu bar app that records a call (your mic + the
+// Meeting Notes: a small menu bar app that records a call (your mic + the
 // sound coming out of your Mac), transcribes it locally with the Whisper engine
 // that ships inside Vibe, and saves a plain-text transcript to a folder
 // (normally Google Drive > My Drive > Meeting Notes).
@@ -66,7 +66,7 @@ enum Settings {
 
     static var workFolder: URL {
         let u = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Meeting Recorder")
+            .appendingPathComponent("Library/Application Support/Meeting Notes")
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
@@ -161,12 +161,12 @@ final class SystemAudioRecorder {
         desc.uuid = UUID()
         desc.muteBehavior = .unmuted
         desc.isPrivate = true
-        desc.name = "Meeting Recorder"
+        desc.name = "Meeting Notes"
         try check(AudioHardwareCreateProcessTap(desc, &tapID), "Creating the system audio tap")
 
         let outputUID = try Self.defaultOutputDeviceUID()
         let aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Meeting Recorder Tap",
+            kAudioAggregateDeviceNameKey: "Meeting Notes Tap",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: outputUID,
             kAudioAggregateDeviceIsPrivateKey: true,
@@ -411,7 +411,7 @@ enum Transcriber {
         var results: [[Segment]] = []
         for wav in wavs {
             // Build a multipart body on disk (recordings can be hundreds of MB).
-            let boundary = "MeetingRecorder-\(UUID().uuidString)"
+            let boundary = "MeetingNotes-\(UUID().uuidString)"
             let bodyURL = Settings.workFolder.appendingPathComponent("upload-\(UUID().uuidString).tmp")
             FileManager.default.createFile(atPath: bodyURL.path, contents: nil)
             defer { try? FileManager.default.removeItem(at: bodyURL) }
@@ -834,17 +834,17 @@ final class RecordPrompt {
 // MARK: - Dialog and notification wording (one place, used by the app and the screenshot preview)
 
 enum Copy {
-    static let callEnded = ("Call ended", "Meeting Recorder stopped recording and is making the transcript.")
+    static let callEnded = ("Call ended", "Meeting Notes stopped recording and is making the transcript.")
     static func noMic(_ detail: String) -> (String, String) {
-        ("Recording without your microphone", "Meeting Recorder can't use the mic (\(detail)). Only the other side of the call will be captured.")
+        ("Recording without your microphone", "Meeting Notes can't use the mic (\(detail)). Only the other side of the call will be captured.")
     }
     static func saved(_ name: String) -> (String, String) { ("Transcript saved", name) }
     static func failedRecording(_ detail: String) -> (String, String) {
-        ("Transcription didn't finish", "\(detail) The audio was kept and will be retried next time Meeting Recorder opens.")
+        ("Transcription didn't finish", "\(detail) The audio was kept and will be retried next time Meeting Notes opens.")
     }
     static func failedFile(_ detail: String) -> (String, String) { ("Transcription didn't finish", detail) }
     static func systemAudioError(_ detail: String) -> (String, String) {
-        ("Couldn't record the computer's sound", "\(detail)\n\nCheck System Settings > Privacy & Security > Screen & System Audio Recording, and make sure Meeting Recorder is allowed under \"System Audio Recording Only\".")
+        ("Couldn't record the computer's sound", "\(detail)\n\nCheck System Settings > Privacy & Security > Screen & System Audio Recording, and make sure Meeting Notes is allowed under \"System Audio Recording Only\".")
     }
     static func loginError(_ detail: String) -> (String, String) { ("Couldn't change Open at Login", detail) }
 
@@ -861,7 +861,7 @@ enum Copy {
     static func quitWhileTranscribing() -> NSAlert {
         let a = NSAlert()
         a.messageText = "Still transcribing"
-        a.informativeText = "If you quit now, it will finish next time Meeting Recorder opens."
+        a.informativeText = "If you quit now, it will finish next time Meeting Notes opens."
         a.addButton(withTitle: "Quit Anyway"); a.addButton(withTitle: "Cancel")
         return a
     }
@@ -985,7 +985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let login = add(menu, "Open at Login", #selector(toggleLogin), "")
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
-        add(menu, "Quit Meeting Recorder", #selector(quit), "q")
+        add(menu, "Quit Meeting Notes", #selector(quit), "q")
     }
 
     @discardableResult
@@ -1309,7 +1309,7 @@ final class NotificationHandler: NSObject, UNUserNotificationCenterDelegate {
 }
 
 // MARK: - Command-line test mode (used to check the pipeline without the menu)
-// MeetingRecorder --test-transcribe <system-audio> <mic-audio> <out-folder>
+// MeetingNotes --test-transcribe <system-audio> <mic-audio> <out-folder>
 
 let args = CommandLine.arguments
 if args.count >= 5, args[1] == "--test-transcribe" {
@@ -1337,7 +1337,7 @@ if args.count >= 5, args[1] == "--test-transcribe" {
 }
 
 // MARK: - Screenshot preview mode
-// MeetingRecorder --screenshots <folder>
+// MeetingNotes --screenshots <folder>
 // Draws every dialog, prompt, notification and menu state with sample data and saves PNGs
 // (Light and Dark) into <folder>. Nothing is recorded and nothing appears on screen.
 

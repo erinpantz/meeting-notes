@@ -2,20 +2,20 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Meeting Recorder</string>
-  <key>CFBundleDisplayName</key><string>Meeting Recorder</string>
-  <key>CFBundleIdentifier</key><string>com.erin.meetingrecorder</string>
-  <key>CFBundleExecutable</key><string>MeetingRecorder</string>
+  <key>CFBundleName</key><string>Meeting Notes</string>
+  <key>CFBundleDisplayName</key><string>Meeting Notes</string>
+  <key>CFBundleIdentifier</key><string>com.erin.meetingnotes</string>
+  <key>CFBundleExecutable</key><string>MeetingNotes</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.4</string>
   <key>LSUIElement</key><true/>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>NSMicrophoneUsageDescription</key><string>Meeting Recorder records your voice during calls so it can be transcribed.</string>
-  <key>NSAudioCaptureUsageDescription</key><string>Meeting Recorder records the sound of your calls (Zoom, Google Meet) so it can be transcribed.</string>
-  <key>NSCalendarsFullAccessUsageDescription</key><string>Meeting Recorder looks up the meeting happening now so it can name the transcript.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Meeting Recorder checks your browser for an open Google Meet tab so it can offer to record the call.</string>
-  <key>NSCalendarsUsageDescription</key><string>Meeting Recorder looks up the meeting happening now so it can name the transcript.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Meeting Notes records your voice during calls so it can be transcribed.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>Meeting Notes records the sound of your calls (Zoom, Google Meet) so it can be transcribed.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Meeting Notes looks up the meeting happening now so it can name the transcript.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Meeting Notes checks your browser for an open Google Meet tab so it can offer to record the call.</string>
+  <key>NSCalendarsUsageDescription</key><string>Meeting Notes looks up the meeting happening now so it can name the transcript.</string>
 </dict>
 </plist>
