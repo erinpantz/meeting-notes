@@ -67,7 +67,7 @@ first time, right-click it and choose **Open**.
 
 ## Building from source
 Needs Apple's Command Line Tools (`xcode-select --install`). Run `./build.sh` in this folder. It
-installs to `~/Applications/Meeting Notes.app`. The app icon (`AppIcon.icns`) is built from the Figma exports in `AppIcon/source` by
+installs to `/Applications/Meeting Notes.app`. The app icon (`AppIcon.icns`) is built from the Figma exports in `AppIcon/source` by
 running `swift AppIcon/make-icns.swift`; the menu bar icons are the SVGs in `Icons`. Each rebuild makes macOS ask for the microphone
 and system audio permissions again.
 

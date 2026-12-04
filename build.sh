@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds Meeting Notes.app and installs it in ~/Applications.
+# Builds Meeting Notes.app and installs it in /Applications.
 set -e
 cd "${0:A:h}"
 APP="build/Meeting Notes.app"
@@ -12,7 +12,7 @@ cp Info.plist "$APP/Contents/Info.plist"
 cp Icons/*.svg "$APP/Contents/Resources/"
 [ -f AppIcon.icns ] && cp AppIcon.icns "$APP/Contents/Resources/"
 codesign --force --sign - "$APP"
-mkdir -p ~/Applications
-rm -rf ~/Applications/"Meeting Notes.app"
-cp -R "$APP" ~/Applications/
-echo "Installed to ~/Applications/Meeting Notes.app"
+# Install in the main Applications folder (and clear out the old copy in ~/Applications, if any).
+rm -rf "/Applications/Meeting Notes.app" "$HOME/Applications/Meeting Notes.app"
+cp -R "$APP" /Applications/
+echo "Installed to /Applications/Meeting Notes.app"
