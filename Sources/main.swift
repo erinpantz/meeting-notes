@@ -64,6 +64,20 @@ enum Settings {
         return dir.appendingPathComponent(any ?? "ggml-large-v3-turbo.bin").path
     }
 
+    /// Silero voice-activity model for whisper.cpp (ggml-silero-*.bin), if one is in
+    /// ~/Library/Application Support/Meeting Notes/models. Optional.
+    static var vadModelPath: String? {
+        if let m = d.string(forKey: "vadModelPath"), FileManager.default.fileExists(atPath: m) { return m }
+        let dir = workFolder.appendingPathComponent("models")
+        let found = (try? FileManager.default.contentsOfDirectory(atPath: dir.path))?
+            .filter { $0.hasPrefix("ggml-silero") && $0.hasSuffix(".bin") }.sorted().last
+        return found.map { dir.appendingPathComponent($0).path }
+    }
+
+    /// Debug: keep each recording's audio (in "Kept Audio" in the working folder) instead of
+    /// deleting it after transcription. `defaults write com.erin.meetingnotes keepAudio -bool true`
+    static var keepAudio: Bool { d.bool(forKey: "keepAudio") }
+
     static var workFolder: URL {
         let u = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Meeting Notes")
@@ -314,38 +328,8 @@ func mixWavs(_ a: URL, _ b: URL, _ output: URL) throws {
                                   "-map_metadata", "-1", "-fflags", "+bitexact", output.path])
 }
 
-/// Loudness envelope: RMS per 100 ms window, from a 16 kHz mono WAV.
-struct Envelope {
-    let rms: [Float]  // one value per 100 ms
-    init(wav: URL) {
-        var values: [Float] = []
-        if let f = try? AVAudioFile(forReading: wav),
-           let buf = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: 1600) {
-            while (try? f.read(into: buf)) != nil, buf.frameLength > 0, let d = buf.floatChannelData?[0] {
-                var s: Float = 0
-                for i in 0..<Int(buf.frameLength) { s += d[i] * d[i] }
-                values.append(sqrt(s / Float(buf.frameLength)))
-            }
-        }
-        rms = values
-    }
-    /// Share of 100 ms windows loud enough to be speech. Near zero means the track is just silence.
-    var activeFraction: Double {
-        guard !rms.isEmpty else { return 0 }
-        return Double(rms.filter { $0 > 0.01 }.count) / Double(rms.count)
-    }
-
-    func level(from start: Double, to end: Double) -> Float {
-        let a = max(0, Int(start * 10)), b = min(rms.count, max(a + 1, Int(end * 10)))
-        guard a < b else { return 0 }
-        let slice = rms[a..<b]
-        return sqrt(slice.reduce(0) { $0 + $1 * $1 } / Float(slice.count))
-    }
-}
-
 // MARK: - Transcription (Vibe's bundled "sona" whisper.cpp server)
 
-struct Segment: Decodable { let start: Double; let end: Double; let text: String; let no_speech_prob: Double? }
 struct TranscriptResponse: Decodable { let text: String; let segments: [Segment] }
 
 enum Transcriber {
@@ -421,6 +405,19 @@ enum Transcriber {
             }
             field("response_format", "verbose_json")
             field("language", "en")
+            // One token per segment, so each word has its own time (needed to tell speaker
+            // bleed from your own voice mid-sentence). Words are rebuilt in Cleanup.
+            field("word_timestamps", "true")
+            field("max_segment_len", "1")
+            // Don't feed earlier text back in as context: that is what makes Whisper loop
+            // ("So you can do a lot of things." x 40). 1 token is the minimum sona passes on.
+            field("max_text_ctx", "1")
+            // With the Silero voice-activity model, only stretches with speech are transcribed,
+            // each on its own, so silence can't start a hallucination.
+            if let vad = Settings.vadModelPath {
+                field("vad_model", vad)
+                field("stable_timestamps", "true")
+            }
             fh.write("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
             let src = try FileHandle(forReadingFrom: wav)
             while true {
@@ -439,7 +436,7 @@ enum Transcriber {
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
                 throw AppError("Transcription failed: \(String(data: data, encoding: .utf8) ?? "")")
             }
-    results.append(try JSONDecoder().decode(TranscriptResponse.self, from: data).segments)
+            results.append(try JSONDecoder().decode(TranscriptResponse.self, from: data).segments)
         }
         return results
     }
@@ -510,76 +507,20 @@ enum TranscriptWriter {
                          : String(format: "%02d:%02d", s / 60, s % 60)
     }
 
-    /// Labels each segment by which track was loud at that moment: if the sound
-    /// came out of the Mac it's "Others", otherwise it's the person at the mic.
-    static func body(_ segments: [Segment], system: Envelope?, mic: Envelope?) -> String {
-        var lines: [(String?, Double, String)] = []
-        for s in segments {
-            let text = s.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { continue }
-            var speaker: String? = nil
-            if let sys = system, let mic = mic {
-                let sl = sys.level(from: s.start, to: s.end), ml = mic.level(from: s.start, to: s.end)
-                if max(sl, ml) < 0.0015 && (s.no_speech_prob ?? 0) > 0.3 { continue }  // silence hallucination
-                speaker = sl > 0.003 && sl * 2 > ml ? "Others" : Settings.speakerName
-            } else if (s.no_speech_prob ?? 0) > 0.8 {
-                continue
-            }
-            if let last = lines.last, last.0 == speaker, s.start - last.1 < 90 {
-                lines[lines.count - 1].2 += " " + text
-            } else {
-                lines.append((speaker, s.start, text))
-            }
-        }
-        return lines.map { l in
-            "[\(timestamp(l.1))] " + (l.0.map { "\($0): " } ?? "") + l.2
-        }.joined(separator: "\n\n")
+    static func format(_ lines: [Cleanup.Line]) -> String {
+        lines.map { "[\(timestamp($0.start))] " + ($0.speaker.isEmpty ? "" : "\($0.speaker): ") + $0.text }
+            .joined(separator: "\n\n")
     }
 
-    static let phantomPhrases: Set<String> = ["thank you", "thanks", "thank you very much", "thanks for watching",
-        "thank you for watching", "thank you so much", "you", "bye", "bye bye", "so", "okay", "oh", "hmm", "um",
-        "music", "applause", "silence", "subtitles by the amaraorg community", "please subscribe"]
-    static func isLikelyPhantom(_ text: String) -> Bool {
-        phantomPhrases.contains(words(text).joined(separator: " "))
-    }
-
-    static func words(_ t: String) -> [String] {
-        t.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
-    }
+    /// One track with no speaker labels (an imported file, or a call where only one side recorded).
+    static func body(_ tokens: [Segment]) -> String { format(Cleanup.oneTrack(tokens)) }
 
     /// The mic and the computer's sound are transcribed separately, so each line is labeled by
-    /// where it came from. Mic lines that repeat what the computer just played (speaker echo)
-    /// are dropped, as are "phantom" lines Whisper invents during silence.
-    static func twoTrackBody(system: [Segment], mic: [Segment], systemLevel: Envelope, micLevel: Envelope) -> String {
-        func keep(_ s: Segment, _ env: Envelope) -> Bool {
-            let text = s.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { return false }
-            // Whisper's favorite phrases when it hears silence or a chime ("Thank you.", "Bye.", ...).
-            if isLikelyPhantom(text), env.level(from: s.start, to: s.end) < 0.02 { return false }
-            let p = s.no_speech_prob ?? 0
-            if p > 0.8 { return false }
-            return !(env.level(from: s.start, to: s.end) < 0.002 && p > 0.3)
-        }
-        let sys = system.filter { keep($0, systemLevel) }
-        var lines: [(String, Segment)] = sys.map { ("Others", $0) }
-        for m in mic where keep(m, micLevel) {
-            let w = words(m.text)
-            let nearby = Set(sys.filter { $0.end > m.start - 3 && $0.start < m.end + 3 }.flatMap { words($0.text) })
-            let shared = w.filter { nearby.contains($0) }.count
-            if !w.isEmpty, Double(shared) / Double(w.count) >= 0.6, w.count >= 2 || nearby.contains(w[0]) { continue }
-            lines.append((Settings.speakerName, m))
-        }
-        lines.sort { $0.1.start < $1.1.start }
-        var out: [(String, Double, String)] = []
-        for (who, s) in lines {
-            let text = s.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let last = out.last, last.0 == who, s.start - last.1 < 90 {
-                out[out.count - 1].2 += " " + text
-            } else {
-                out.append((who, s.start, text))
-            }
-        }
-        return out.map { "[\(timestamp($0.1))] \($0.0): \($0.2)" }.joined(separator: "\n\n")
+    /// where it came from. Whisper repeat loops, filler and speaker bleed are cleaned up in Cleanup.
+    static func twoTrackBody(system: [Segment], mic: [Segment], systemLevel: Envelope, micLevel: Envelope,
+                             report: ((String) -> Void)? = nil) -> String {
+        format(Cleanup.twoTrack(system: system, mic: mic, systemLevel: systemLevel, micLevel: micLevel,
+                                me: Settings.speakerName, report: report))
     }
 
     static func safeFileName(_ s: String) -> String {
@@ -1177,7 +1118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let sysSegs = next(sysSilent), micSegs = next(micSilent)
                     body = TranscriptWriter.twoTrackBody(system: sysSegs, mic: micSegs, systemLevel: sysEnv, micLevel: micEnv)
                 } else if hasSys || hasMic {
-                    body = TranscriptWriter.body(try await Transcriber.transcribe(hasSys ? sysWav : micWav), system: nil, mic: nil)
+                    body = TranscriptWriter.body(try await Transcriber.transcribe(hasSys ? sysWav : micWav))
                 } else { throw AppError("No audio was recorded") }
                 if body.isEmpty { throw AppError("No speech was found in the recording") }
                 return (body, labeled)
@@ -1193,7 +1134,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             let url = try TranscriptWriter.save(title: info?.title, start: start, end: end,
                                                 participants: info?.participants ?? [], body: result.0, labeled: result.1)
-            try? FileManager.default.removeItem(at: folder)  // delete the audio
+            if Settings.keepAudio {  // debug: keep the audio next to a copy of the transcript
+                let kept = Settings.workFolder.appendingPathComponent("Kept Audio")
+                try? FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+                let dest = kept.appendingPathComponent(url.deletingPathExtension().lastPathComponent)
+                for f in [sysWav, micWav, mixWav] { try? FileManager.default.removeItem(at: f) }
+                if (try? FileManager.default.moveItem(at: folder, to: dest)) != nil {
+                    try? FileManager.default.copyItem(at: url, to: dest.appendingPathComponent("transcript.txt"))
+                }
+            } else {
+                try? FileManager.default.removeItem(at: folder)  // delete the audio
+            }
             notify(Copy.saved(url.deletingPathExtension().lastPathComponent), file: url)
         } catch {
             for f in [sysWav, micWav, mixWav] { try? FileManager.default.removeItem(at: f) }
@@ -1236,7 +1187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         try toWhisperWav(src, wav)
                         let segs = try await Transcriber.transcribe(wav)
                         let dur = segs.last?.end ?? 0
-                        let body = TranscriptWriter.body(segs, system: nil, mic: nil)
+                        let body = TranscriptWriter.body(segs)
                         return try TranscriptWriter.save(title: title, start: created, end: created.addingTimeInterval(dur),
                                                          participants: [], body: body, labeled: false)
                     }.value
@@ -1337,10 +1288,23 @@ if args.count >= 5, args[1] == "--test-transcribe" {
     Task.detached {
         do {
             try toWhisperWav(sys, s16); try toWhisperWav(mic, m16)
-            let t0 = Date()
-            let r = try await Transcriber.transcribe([s16, m16])
-            print("transcribed in \(Int(Date().timeIntervalSince(t0)))s")
-            let body = TranscriptWriter.twoTrackBody(system: r[0], mic: r[1], systemLevel: Envelope(wav: s16), micLevel: Envelope(wav: m16))
+            // Whisper's raw output is saved next to the transcript; with MEETINGNOTES_REUSE=1 it's
+            // reused, so cleanup changes can be checked without transcribing again.
+            let out = URL(fileURLWithPath: args[4])
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            let rawSys = out.appendingPathComponent("raw-system.json"), rawMic = out.appendingPathComponent("raw-mic.json")
+            var r: [[Segment]]
+            if ProcessInfo.processInfo.environment["MEETINGNOTES_REUSE"] == "1",
+               let a = try? Data(contentsOf: rawSys), let b = try? Data(contentsOf: rawMic) {
+                r = [try JSONDecoder().decode([Segment].self, from: a), try JSONDecoder().decode([Segment].self, from: b)]
+            } else {
+                let t0 = Date()
+                r = try await Transcriber.transcribe([s16, m16])
+                print("transcribed in \(Int(Date().timeIntervalSince(t0)))s (VAD: \(Settings.vadModelPath == nil ? "off" : "on"))")
+                try JSONEncoder().encode(r[0]).write(to: rawSys); try JSONEncoder().encode(r[1]).write(to: rawMic)
+            }
+            let body = TranscriptWriter.twoTrackBody(system: r[0], mic: r[1], systemLevel: Envelope(wav: s16), micLevel: Envelope(wav: m16),
+                                                     report: { print("  " + $0) })
             let url = try TranscriptWriter.save(title: "Pipeline test", start: Date(), end: Date().addingTimeInterval(60),
                                                 participants: [], body: body, labeled: true)
             print(url.path)
