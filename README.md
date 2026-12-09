@@ -73,6 +73,15 @@ Download the zip from the [latest release](../../releases/latest), unzip it, and
 **Meeting Notes.app** to your Applications folder. The app isn't from the App Store, so the
 first time, right-click it and choose **Open**.
 
+## Claude cleanup
+After transcribing, the app asks Claude to fix mis-heard words, names and punctuation, using the
+Claude Code command-line tool on this Mac (`claude`, signed in with your Claude plan, so no API key
+or extra cost). Claude gets the transcript text only, no tools. Each part of its answer is checked
+(same timestamps and speakers, about the same length); anything that doesn't pass keeps the original
+text. The cleaned transcript is saved to your folder and the uncleaned one stays in
+`~/Library/Application Support/Meeting Notes/Raw Transcripts`. Without Claude Code, or with
+`defaults write com.erin.meetingnotes claudeCleanup -bool false`, this step is skipped.
+
 ## Troubleshooting transcripts
 To keep a recording's audio for testing instead of deleting it, run
 `defaults write com.erin.meetingnotes keepAudio -bool true`. Each recording then stays in

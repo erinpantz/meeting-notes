@@ -542,13 +542,18 @@ enum Cleanup {
         }
         flush()
         moved = movedWords
-        return lines.map { Line(speaker: $0.speaker, start: $0.start, text: tidyCase($0.text)) }
+        // A line that continues the previous line's unfinished sentence keeps its lowercase start.
+        return lines.enumerated().map { i, l in
+            let prev = i > 0 ? lines[i - 1].text : "."
+            let ended = prev.hasSuffix(".") || prev.hasSuffix("?") || prev.hasSuffix("!") || prev.hasSuffix("…")
+            return Line(speaker: l.speaker, start: l.start, text: tidyCase(l.text, capitalizeStart: ended))
+        }
     }
 
     /// Capitalizes sentence starts and "I" ("i'm" -> "I'm"); Whisper sometimes writes a stretch in lowercase.
-    static func tidyCase(_ t: String) -> String {
+    static func tidyCase(_ t: String, capitalizeStart: Bool = true) -> String {
         var out = t.replacingOccurrences(of: #"\bi('m|'ve|'ll|'d)?\b"#, with: "I$1", options: .regularExpression)
-        var cap = true
+        var cap = capitalizeStart
         var chars = Array(out)
         for i in chars.indices {
             let c = chars[i]

@@ -54,6 +54,7 @@ enum Settings {
     static var sonaPath: String { vibeApp.appendingPathComponent("sona").path }
     static var ffmpegPath: String { vibeApp.appendingPathComponent("ffmpeg").path }
     static var modelPath: String {
+        if let m = ProcessInfo.processInfo.environment["MEETINGNOTES_MODEL"] { return m }  // testing
         if let m = d.string(forKey: "modelPath") { return m }
         let dir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/github.com.thewh1teagle.vibe")
@@ -534,7 +535,7 @@ enum TranscriptWriter {
     }
 
     static func save(title: String?, start: Date, end: Date, participants: [String],
-                     body: String, labeled: Bool) throws -> URL {
+                     body: String, labeled: Bool, cleanedByClaude: Bool = false, rawBody: String? = nil) throws -> URL {
         let folder = Settings.outputFolder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd HHmm"
@@ -555,9 +556,17 @@ enum TranscriptWriter {
         if labeled {
             header += "Speakers: \"\(Settings.speakerName)\" is the person at this Mac's microphone; \"Others\" is everyone heard through the computer. Labels are automatic and approximate.\n"
         }
-        header += "Transcribed locally with Whisper (large-v3-turbo). Automatic transcript, may contain errors.\n"
-        let text = header + "\n---\n\n" + body + "\n"
+        let model = (Settings.modelPath as NSString).lastPathComponent
+            .replacingOccurrences(of: "ggml-", with: "").replacingOccurrences(of: ".bin", with: "")
+        header += "Transcribed locally with Whisper (\(model)). Automatic transcript, may contain errors.\n"
+        let cleanedNote = "Cleaned up by Claude (mis-heard words, names and punctuation). The uncleaned version is kept on the Mac that recorded it.\n"
+        let text = header + (cleanedByClaude ? cleanedNote : "") + "\n---\n\n" + body + "\n"
         try text.write(to: url, atomically: true, encoding: .utf8)
+        if let raw = rawBody {  // keep the uncleaned version locally, under the same name
+            let dir = Settings.workFolder.appendingPathComponent("Raw Transcripts")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? (header + "\n---\n\n" + raw + "\n").write(to: dir.appendingPathComponent(url.lastPathComponent), atomically: true, encoding: .utf8)
+        }
         return url
     }
 }
@@ -1136,8 +1145,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } else if options.count > 1 {
                 info = chooseMeeting(options)
             }
+            setWorking("Cleaning up with Claude…")
+            let people = info?.participants ?? [], title = info?.title
+            let cleaned = await Task.detached {
+                ClaudeCleanup.clean(body: result.0, title: title, people: people, me: Settings.speakerName,
+                                    log: { CalendarLookup.log($0) })
+            }.value
             let url = try TranscriptWriter.save(title: info?.title, start: start, end: end,
-                                                participants: info?.participants ?? [], body: result.0, labeled: result.1)
+                                                participants: info?.participants ?? [], body: cleaned?.0 ?? result.0, labeled: result.1,
+                                                cleanedByClaude: cleaned != nil, rawBody: cleaned == nil ? nil : result.0)
             if Settings.keepAudio {  // debug: keep the audio next to a copy of the transcript
                 let kept = Settings.workFolder.appendingPathComponent("Kept Audio")
                 try? FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
@@ -1192,8 +1208,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         let segs = try await Transcriber.transcribe(wav)
                         let dur = segs.last?.end ?? 0
                         let body = TranscriptWriter.body(segs)
+                        let cleaned = ClaudeCleanup.clean(body: body, title: title, people: [], me: Settings.speakerName,
+                                                          log: { CalendarLookup.log($0) })
                         return try TranscriptWriter.save(title: title, start: created, end: created.addingTimeInterval(dur),
-                                                         participants: [], body: body, labeled: false)
+                                                         participants: [], body: cleaned?.0 ?? body, labeled: false,
+                                                         cleanedByClaude: cleaned != nil, rawBody: cleaned == nil ? nil : body)
                     }.value
                     self.notify(Copy.saved(url.deletingPathExtension().lastPathComponent), file: url)
                 } catch {
@@ -1309,8 +1328,16 @@ if args.count >= 5, args[1] == "--test-transcribe" {
             }
             let body = TranscriptWriter.twoTrackBody(system: r[0], mic: r[1], systemLevel: Envelope(wav: s16), micLevel: Envelope(wav: m16),
                                                      report: { print("  " + $0) })
+            var cleaned: (String, Int, Int)? = nil
+            if ProcessInfo.processInfo.environment["MEETINGNOTES_CLAUDE"] == "1" {
+                let t0 = Date()
+                cleaned = ClaudeCleanup.clean(body: body, title: ProcessInfo.processInfo.environment["MEETINGNOTES_TITLE"],
+                                              people: [], me: Settings.speakerName, log: { print("  " + $0) })
+                print("Claude cleanup: \(cleaned.map { "\($0.1) of \($0.2) chunks" } ?? "failed") in \(Int(Date().timeIntervalSince(t0)))s")
+            }
             let url = try TranscriptWriter.save(title: "Pipeline test", start: Date(), end: Date().addingTimeInterval(60),
-                                                participants: [], body: body, labeled: true)
+                                                participants: [], body: cleaned?.0 ?? body, labeled: true,
+                                                cleanedByClaude: cleaned != nil, rawBody: nil)
             print(url.path)
         } catch { print("ERROR: \(error.localizedDescription)") }
         sem.signal()
