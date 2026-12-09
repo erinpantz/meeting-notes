@@ -106,5 +106,18 @@ do {
     check("loop phrase removed", !lines.contains { $0.text.contains("spectrum") }, "\(lines)")
 }
 
+// Turns and tidying
+do {
+    func piece(_ who: String, _ t: String, _ a: Double, _ step: Double = 0.3) -> (String, Double, Double, [Word]) {
+        let w = Cleanup.words(fromTokens: tokens(t, at: a, step: step)); return (who, w.first!.start, w.last!.end, w)
+    }
+    let l = Cleanup.turns([piece("Others", "Are you becoming", 10), piece("Erin", "Oh, okay.", 11),
+                           piece("Others", "a developer now?", 11.5), piece("Erin", "No, I could never be a developer.", 14)])
+    check("short interjection waits for the turn to end",
+          l.map(\.speaker) == ["Others", "Erin"] && l[0].text == "Are you becoming a developer now?" && l[1].text.hasPrefix("Oh, okay."), "\(l)")
+    check("case tidied", Cleanup.tidyCase("oh man i'm busy. so i left. visit aby.one now") == "Oh man I'm busy. So I left. Visit aby.one now",
+          Cleanup.tidyCase("oh man i'm busy. so i left. visit aby.one now"))
+}
+
 print(failures == 0 ? "\nAll checks passed." : "\n\(failures) check(s) failed.")
 exit(failures == 0 ? 0 : 1)

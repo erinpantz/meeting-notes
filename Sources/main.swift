@@ -409,14 +409,18 @@ enum Transcriber {
             // bleed from your own voice mid-sentence). Words are rebuilt in Cleanup.
             field("word_timestamps", "true")
             field("max_segment_len", "1")
-            // Don't feed earlier text back in as context: that is what makes Whisper loop
-            // ("So you can do a lot of things." x 40). 1 token is the minimum sona passes on.
-            field("max_text_ctx", "1")
-            // With the Silero voice-activity model, only stretches with speech are transcribed,
-            // each on its own, so silence can't start a hallucination.
+            // Feeding earlier text back in as context is what makes Whisper loop ("So you can do
+            // a lot of things." x 40). With the Silero voice-activity model, only stretches with
+            // speech are transcribed, each on its own, so a little context (64 tokens) plus a
+            // punctuated example prompt keeps punctuation and capitals without looping. Without
+            // it, context is off (1 token is the minimum sona passes on). Tested on real calls.
             if let vad = Settings.vadModelPath {
                 field("vad_model", vad)
                 field("stable_timestamps", "true")
+                field("max_text_ctx", "64")
+                field("prompt", "Hi, how are you? I'm good, thanks. So, let's get started.")
+            } else {
+                field("max_text_ctx", "1")
             }
             fh.write("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
             let src = try FileHandle(forReadingFrom: wav)

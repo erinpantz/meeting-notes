@@ -408,7 +408,14 @@ enum Cleanup {
                     if L > best || (L == best && abs(sk[j].start - ws[i].start) < bestDt) { best = L; bestDt = abs(sk[j].start - ws[i].start) }
                 }
                 let edge = i == 0 || i + best == ws.count
-                if best >= 3 || (best == 2 && edge && bestDt < 1.5) || (best == 1 && ws.count == 1 && bestDt < 1.5) {
+                // A single stray word at the start or end of your sentence ("friend oh my goodness"):
+                // only a longer word they said within a second, and only if the audio doesn't say it's you.
+                var strayWord = false
+                if best == 1 && edge && ws.count > 1 && bestDt < 1.0 && ws[i].key.count >= 4, let model {
+                    let c = model.counts(from: ws[i].start - 0.05, to: ws[i].end + 0.05)
+                    strayWord = c.own <= c.bleed
+                }
+                if best >= 3 || (best == 2 && edge && bestDt < 1.5) || (best == 1 && ws.count == 1 && bestDt < 1.5) || strayWord {
                     for k in i..<i + best { bleed[k] = true }
                     i += best
                 } else { i += 1 }
@@ -466,19 +473,57 @@ enum Cleanup {
             }
         }
         pieces.sort { ($0.1.first?.start ?? 0) < ($1.1.first?.start ?? 0) }
+        return turns(pieces.compactMap { p in
+            guard let a = p.1.first?.start, let b = p.1.last?.end, !text(p.1).isEmpty else { return nil }
+            return (p.0, a, b, p.1)
+        })
+    }
+
+    /// Builds readable turns from time-ordered pieces. A short interjection from the other side
+    /// ("Okay.", "Yeah, totally.") that lands in the middle of someone's turn is moved to just
+    /// after it, instead of chopping that turn into short alternating lines.
+    static func turns(_ pieces: [(String, Double, Double, [Word])]) -> [Line] {
         var lines: [Line] = []
         var lastEnd = 0.0
-        for (who, ws) in pieces {
+        func add(_ who: String, _ a: Double, _ b: Double, _ ws: [Word]) {
             let t = text(ws)
-            guard !t.isEmpty, let s = ws.first?.start else { continue }
-            if let last = lines.last, last.speaker == who, s - lastEnd < 90 {
+            if let last = lines.last, last.speaker == who, a - lastEnd < 90 {
                 lines[lines.count - 1].text += " " + t
             } else {
-                lines.append(Line(speaker: who, start: s, text: t))
+                lines.append(Line(speaker: who, start: a, text: t))
             }
-            lastEnd = max(lastEnd, ws.last?.end ?? s)
+            lastEnd = max(lastEnd, b)
         }
-        return lines
+        var pending: [(String, Double, Double, [Word])] = []  // interjections waiting for the turn to end
+        func flush() { for p in pending { add(p.0, p.1, p.2, p.3) }; pending = [] }
+        for p in pieces {
+            let n = p.3.filter { !$0.key.isEmpty }.count
+            if let last = lines.last, last.speaker != p.0, n <= 4, p.1 < lastEnd + 0.5 {
+                pending.append(p); continue  // short, and the current turn is still going
+            }
+            if let last = lines.last, last.speaker == p.0, !pending.isEmpty {
+                if p.1 - lastEnd < 2.5 { add(p.0, p.1, p.2, p.3); continue }  // same turn continues
+                flush()
+            } else if !pending.isEmpty { flush() }
+            add(p.0, p.1, p.2, p.3)
+        }
+        flush()
+        return lines.map { Line(speaker: $0.speaker, start: $0.start, text: tidyCase($0.text)) }
+    }
+
+    /// Capitalizes sentence starts and "I" ("i'm" -> "I'm"); Whisper sometimes writes a stretch in lowercase.
+    static func tidyCase(_ t: String) -> String {
+        var out = t.replacingOccurrences(of: #"\bi('m|'ve|'ll|'d)?\b"#, with: "I$1", options: .regularExpression)
+        var cap = true
+        var chars = Array(out)
+        for i in chars.indices {
+            let c = chars[i]
+            if cap, c.isLetter, i == 0 || chars[i - 1].isWhitespace { chars[i] = Character(c.uppercased()); cap = false }
+            else if c.isLetter || c.isNumber { cap = false }
+            if c == "." || c == "?" || c == "!" { cap = true }
+        }
+        out = String(chars)
+        return out
     }
 
     /// Splits a run of mic words into stretches of your voice and of speaker bleed, by the audio.
