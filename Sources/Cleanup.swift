@@ -473,20 +473,47 @@ enum Cleanup {
             }
         }
         pieces.sort { ($0.1.first?.start ?? 0) < ($1.1.first?.start ?? 0) }
-        return turns(pieces.compactMap { p in
+        // Long sentences are cut into short stretches, so the two sides interleave in the order
+        // they were actually said (a 20-second sentence would otherwise jump ahead of everything
+        // the other person said during it).
+        let short = pieces.flatMap { p in chunks(p.1).map { (p.0, $0) } }
+            .sorted { ($0.1.first?.start ?? 0) < ($1.1.first?.start ?? 0) }
+        var moved = 0
+        let lines = turns(short.compactMap { p in
             guard let a = p.1.first?.start, let b = p.1.last?.end, !text(p.1).isEmpty else { return nil }
             return (p.0, a, b, p.1)
-        })
+        }, moved: &moved)
+        report?("order: \(short.count) stretches, \(moved) words moved more than 3 s from their time")
+        return lines
+    }
+
+    /// Splits a run of words into stretches of about 3-6 seconds, at punctuation when possible.
+    static func chunks(_ ws: [Word]) -> [[Word]] {
+        var out: [[Word]] = [], cur: [Word] = []
+        for w in ws {
+            if let f = cur.first, let l = cur.last {
+                let dur = w.end - f.start
+                let t = l.text.trimmingCharacters(in: .whitespaces)
+                let atPunct = t.hasSuffix(",") || t.hasSuffix(".") || t.hasSuffix("?") || t.hasSuffix("!") || t.hasSuffix(";")
+                if (dur > 3 && atPunct) || dur > 6 || w.start - l.end > 0.8 { out.append(cur); cur = [] }
+            }
+            cur.append(w)
+        }
+        if !cur.isEmpty { out.append(cur) }
+        return out
     }
 
     /// Builds readable turns from time-ordered pieces. A short interjection from the other side
     /// ("Okay.", "Yeah, totally.") that lands in the middle of someone's turn is moved to just
     /// after it, instead of chopping that turn into short alternating lines.
-    static func turns(_ pieces: [(String, Double, Double, [Word])]) -> [Line] {
+    static func turns(_ pieces: [(String, Double, Double, [Word])], moved: inout Int) -> [Line] {
         var lines: [Line] = []
-        var lastEnd = 0.0
+        var lastEnd = 0.0, latestStart = 0.0
+        var movedWords = 0
         func add(_ who: String, _ a: Double, _ b: Double, _ ws: [Word]) {
             let t = text(ws)
+            if a < latestStart - 3 { movedWords += ws.filter { !$0.key.isEmpty }.count }
+            latestStart = max(latestStart, a)
             if let last = lines.last, last.speaker == who, a - lastEnd < 90 {
                 lines[lines.count - 1].text += " " + t
             } else {
@@ -496,18 +523,25 @@ enum Cleanup {
         }
         var pending: [(String, Double, Double, [Word])] = []  // interjections waiting for the turn to end
         func flush() { for p in pending { add(p.0, p.1, p.2, p.3) }; pending = [] }
-        for p in pieces {
+        for (idx, p) in pieces.enumerated() {
+            // An interjection waits at most 3 seconds: past that, it goes in where it was said.
+            if let first = pending.first, p.1 > first.2 + 3 { flush() }
             let n = p.3.filter { !$0.key.isEmpty }.count
-            if let last = lines.last, last.speaker != p.0, n <= 4, p.1 < lastEnd + 0.5 {
-                pending.append(p); continue  // short, and the current turn is still going
+            if let last = lines.last, last.speaker != p.0, n <= 3, p.2 - p.1 < 2 {
+                // Short, and the current turn is still going, or its sentence is unfinished and
+                // carries on right after ("I don't | I know. | know why...").
+                let unfinished = !(last.text.hasSuffix(".") || last.text.hasSuffix("?") || last.text.hasSuffix("!"))
+                let resumes = pieces[(idx + 1)...].first { $0.0 == last.speaker }.map { $0.1 - p.2 < 1.5 } ?? false
+                if p.1 < lastEnd + 0.3 || (unfinished && resumes) { pending.append(p); continue }
             }
-            if let last = lines.last, last.speaker == p.0, !pending.isEmpty {
-                if p.1 - lastEnd < 2.5 { add(p.0, p.1, p.2, p.3); continue }  // same turn continues
-                flush()
-            } else if !pending.isEmpty { flush() }
+            if let last = lines.last, last.speaker == p.0, !pending.isEmpty, p.1 - lastEnd < 1.5 {
+                add(p.0, p.1, p.2, p.3); continue  // the same turn continues; the interjection still waits
+            }
+            flush()
             add(p.0, p.1, p.2, p.3)
         }
         flush()
+        moved = movedWords
         return lines.map { Line(speaker: $0.speaker, start: $0.start, text: tidyCase($0.text)) }
     }
 
