@@ -46,10 +46,18 @@ and read your calendar.
 - **Transcription:** runs on your Mac using the Whisper engine and model that come with Vibe.
   Nothing is uploaded.
 - **Speaker labels:** your mic and the computer's sound are transcribed separately, so each line is
-  labeled by where it came from: your name or "Others". Mic lines that repeat what the computer just
-  played (speaker echo) are dropped. Headphones give the cleanest result. The label for you defaults
-  to "Erin"; to change it, run:
+  labeled by where it came from: your name or "Others". With laptop speakers your mic also hears the
+  other person ("bleed"). Mic words that repeat what the computer played at about the same time are
+  dropped. If the computer-sound transcript missed something (silence or a Whisper glitch) and the
+  audio shows the mic was only hearing the speakers, those words are kept and labeled "Others".
+  **Headphones remove the bleed problem entirely** and give the cleanest result. The label for you
+  defaults to "Erin"; to change it, run:
   `defaults write com.erin.meetingnotes speakerName "Your Name"`
+- **Cleanup:** Whisper is run without feeding earlier text back in (that is what makes it get stuck
+  repeating one sentence). Any phrase still repeated back to back is reduced to one copy, and lines
+  with no real words (". . . .", "um") are dropped. Optional: put the free Silero voice-activity model
+  `ggml-silero-v5.1.2.bin` (from huggingface.co/ggml-org/whisper-vad) in
+  `~/Library/Application Support/Meeting Notes/models` and Whisper skips silent stretches too.
 - **Transcripts** are plain .txt files named `YYYY-MM-DD HHMM - Meeting name.txt`.
 - **Working files** live in `~/Library/Application Support/Meeting Notes`. If a transcription
   fails, the audio stays there and is retried the next time the app opens.
@@ -65,11 +73,31 @@ Download the zip from the [latest release](../../releases/latest), unzip it, and
 **Meeting Notes.app** to your Applications folder. The app isn't from the App Store, so the
 first time, right-click it and choose **Open**.
 
+## Claude cleanup
+After transcribing, the app asks Claude to fix mis-heard words, names and punctuation, using the
+Claude Code command-line tool on this Mac (`claude`, signed in with your Claude plan, so no API key
+or extra cost). Claude gets the transcript text only, no tools. Each part of its answer is checked
+(same timestamps and speakers, about the same length); anything that doesn't pass keeps the original
+text. The cleaned transcript is saved to your folder and the uncleaned one stays in
+`~/Library/Application Support/Meeting Notes/Raw Transcripts`. Without Claude Code, or with
+`defaults write com.erin.meetingnotes claudeCleanup -bool false`, this step is skipped.
+
+## Troubleshooting transcripts
+To keep a recording's audio for testing instead of deleting it, run
+`defaults write com.erin.meetingnotes keepAudio -bool true`. Each recording then stays in
+`~/Library/Application Support/Meeting Notes/Kept Audio` with a copy of its transcript. Re-run it with
+`"/Applications/Meeting Notes.app/Contents/MacOS/MeetingNotes" --test-transcribe <system.caf> <mic.caf> <out-folder>`
+(add `MEETINGNOTES_REUSE=1` in front to re-clean without transcribing again). Turn it off with
+`defaults delete com.erin.meetingnotes keepAudio`.
+
 ## Building from source
 Needs Apple's Command Line Tools (`xcode-select --install`). Run `./build.sh` in this folder. It
-installs to `/Applications/Meeting Notes.app`. The app icon (`AppIcon.icns`) is built from the Figma exports in `AppIcon/source` by
+installs to `/Applications/Meeting Notes.app` (`./build.sh --no-install` only builds it, in `build/`).
+`./Tests/run.sh` checks the transcript cleanup rules. The app icon (`AppIcon.icns`) is built from the Figma exports in `AppIcon/source` by
 running `swift AppIcon/make-icns.swift`; the menu bar icons are the SVGs in `Icons`. Each rebuild makes macOS ask for the microphone
 and system audio permissions again.
 
 ## License
 [MIT](LICENSE)
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
