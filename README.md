@@ -99,3 +99,5 @@ and system audio permissions again.
 
 ## License
 [MIT](LICENSE)
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
