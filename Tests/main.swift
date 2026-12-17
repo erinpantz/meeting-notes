@@ -120,5 +120,7 @@ do {
           Cleanup.tidyCase("oh man i'm busy. so i left. visit aby.one now"))
 }
 
+check("time span with end before start does not crash", Cleanup.span(5.2, 4.9) == 4.9...5.2)
+
 print(failures == 0 ? "\nAll checks passed." : "\n\(failures) check(s) failed.")
 exit(failures == 0 ? 0 : 1)

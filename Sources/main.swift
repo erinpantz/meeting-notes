@@ -818,6 +818,7 @@ enum Copy {
         ("Transcription didn't finish", "\(detail) The audio was kept and will be retried next time Meeting Notes opens.")
     }
     static func failedFile(_ detail: String) -> (String, String) { ("Transcription didn't finish", detail) }
+    static let setAside = ("A recording couldn't be transcribed", "Meeting Notes kept the audio in its Needs Attention folder so it won't keep retrying.")
     static func systemAudioError(_ detail: String) -> (String, String) {
         ("Couldn't record the computer's sound", "\(detail)\n\nCheck System Settings > Privacy & Security > Screen & System Audio Recording, and make sure Meeting Notes is allowed under \"System Audio Recording Only\".")
     }
@@ -1182,6 +1183,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let start = Date(timeIntervalSince1970: s)
             let end = read("ended").flatMap(Double.init).map { Date(timeIntervalSince1970: $0) }
                 ?? ((try? fm.attributesOfItem(atPath: folder.appendingPathComponent("system.caf").path)[.modificationDate]) as? Date ?? start)
+            // Crash-loop guard: a recording that took the app down three times is set aside (not deleted)
+            // instead of being retried on every launch.
+            let attempts = read("attempts").flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+            if attempts >= 3 {
+                let aside = Settings.workFolder.appendingPathComponent("Needs Attention")
+                try? fm.createDirectory(at: aside, withIntermediateDirectories: true)
+                if (try? fm.moveItem(at: folder, to: aside.appendingPathComponent(folder.lastPathComponent))) != nil {
+                    notify(Copy.setAside)
+                }
+                continue
+            }
+            try? "\(attempts + 1)".write(to: folder.appendingPathComponent("attempts"), atomically: true, encoding: .utf8)
             enqueue { await self.process(folder: folder, start: start, end: end) }
         }
     }

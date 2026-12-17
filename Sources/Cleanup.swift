@@ -213,7 +213,7 @@ enum Cleanup {
                     && input[keyed[p]].start - ph.1 < 300 }) {
                 let last = p + phrase.count - 1
                 for i in keyed[p]...keyed[last] { drop.insert(i) }
-                loops.append(input[keyed[p]].start...input[keyed[last]].end)
+                loops.append(span(input[keyed[p]].start, input[keyed[last]].end))
                 if let n = loopPhrases.firstIndex(where: { $0.0 == phrase }) { loopPhrases[n].1 = input[keyed[last]].end }
                 p = last + 1
                 continue
@@ -236,7 +236,7 @@ enum Cleanup {
             let lastDropped = endP < K.count ? keyed[endP] - 1 : input.count - 1
             if firstDropped <= lastDropped { for i in firstDropped...lastDropped { drop.insert(i) } }
             if r >= 3 || k >= 4 {
-                loops.append(input[keyed[p]].start...input[lastDropped].end)
+                loops.append(span(input[keyed[p]].start, input[lastDropped].end))
                 if k >= 3 { loopPhrases.append((phrase, input[lastDropped].end)) }
             }
             p = endP
@@ -244,6 +244,10 @@ enum Cleanup {
         let kept = input.indices.filter { !drop.contains($0) }.map { input[$0] }
         return (kept, merge(loops))
     }
+
+    /// A time range that never traps: Whisper sometimes gives a later word an end time before
+    /// an earlier word's start, and `a...b` with b < a crashes the app.
+    static func span(_ a: Double, _ b: Double) -> ClosedRange<Double> { min(a, b)...max(a, b) }
 
     static func merge(_ r: [ClosedRange<Double>]) -> [ClosedRange<Double>] {
         var out: [ClosedRange<Double>] = []
@@ -447,7 +451,7 @@ enum Cleanup {
                                 if isBleed && part.filter({ !$0.key.isEmpty }).count >= 2 {
                                     report?("relabel as Others (bleed the Others track missed): \(text(part))")
                                     pieces.append(("Others", part))
-                                    if let p0 = part.first?.start, let p1 = part.last?.end { relabeled.append(p0...p1) }
+                                    if let p0 = part.first?.start, let p1 = part.last?.end { relabeled.append(span(p0, p1)) }
                                 } else {
                                     pieces.append((me, part))
                                 }
